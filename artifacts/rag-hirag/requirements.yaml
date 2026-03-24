@@ -1,0 +1,18 @@
+packages:
+  "framer-motion": "Smooth animations for chat messages and layout transitions"
+  "lucide-react": "Beautiful consistent iconography"
+  "clsx": "Utility for constructing className strings conditionally"
+  "tailwind-merge": "Utility function to efficiently merge Tailwind CSS classes in JS without style conflicts"
+  "react-markdown": "Render markdown in chat messages"
+  "remark-gfm": "GitHub flavored markdown support for tables and formatting"
+  "react-textarea-autosize": "Auto-growing textarea for chat input"
+
+images:
+  - path: "artifacts/rag-hirag/public/images/empty-state-bg.png"
+    description: "A dark, sleek, abstract technological background with subtle glowing cyan and violet nodes connected by faint lines, conveying a sense of advanced AI architecture and neural networks. Very dark, mostly black/deep gray, suitable for text overlay."
+    aspect_ratio: "16:9"
+
+notes:
+  - Using generated hooks from @workspace/api-client-react for standard CRUD.
+  - Implementing manual fetch with SSE parsing for the chat streaming endpoint.
+  - The backend expects the model to be explicitly passed when creating conversations and sending messages ("rag" or "hirag").

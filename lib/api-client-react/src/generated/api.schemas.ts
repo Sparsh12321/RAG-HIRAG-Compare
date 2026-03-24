@@ -8,3 +8,56 @@
 export interface HealthStatus {
   status: string;
 }
+
+export interface OpenaiConversation {
+  id: number;
+  title: string;
+  model: string;
+  createdAt: string;
+}
+
+export interface OpenaiMessage {
+  id: number;
+  conversationId: number;
+  role: string;
+  content: string;
+  createdAt: string;
+}
+
+export type CreateOpenaiConversationBodyModel =
+  (typeof CreateOpenaiConversationBodyModel)[keyof typeof CreateOpenaiConversationBodyModel];
+
+export const CreateOpenaiConversationBodyModel = {
+  rag: "rag",
+  hirag: "hirag",
+} as const;
+
+export interface CreateOpenaiConversationBody {
+  title: string;
+  model: CreateOpenaiConversationBodyModel;
+}
+
+export type SendOpenaiMessageBodyModel =
+  (typeof SendOpenaiMessageBodyModel)[keyof typeof SendOpenaiMessageBodyModel];
+
+export const SendOpenaiMessageBodyModel = {
+  rag: "rag",
+  hirag: "hirag",
+} as const;
+
+export interface SendOpenaiMessageBody {
+  content: string;
+  model: SendOpenaiMessageBodyModel;
+}
+
+export interface OpenaiConversationWithMessages {
+  id: number;
+  title: string;
+  model: string;
+  createdAt: string;
+  messages: OpenaiMessage[];
+}
+
+export interface OpenaiError {
+  error: string;
+}
