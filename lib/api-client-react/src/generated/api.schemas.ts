@@ -20,6 +20,7 @@ export interface OpenaiMessage {
   id: number;
   conversationId: number;
   role: string;
+  model: string;
   content: string;
   createdAt: string;
 }

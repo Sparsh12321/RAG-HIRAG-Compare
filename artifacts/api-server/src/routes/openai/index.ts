@@ -83,11 +83,16 @@ router.post("/conversations/:id/messages", async (req, res) => {
     return;
   }
 
-  await db.insert(messages).values({
-    conversationId: id,
-    role: "user",
-    content: body.content,
-  });
+  // Save user message (only once — frontend should not double-save)
+  const shouldSaveUser = body.model === "rag";
+  if (shouldSaveUser) {
+    await db.insert(messages).values({
+      conversationId: id,
+      role: "user",
+      model: "user",
+      content: body.content,
+    });
+  }
 
   const allMessages = await db
     .select()
@@ -95,18 +100,19 @@ router.post("/conversations/:id/messages", async (req, res) => {
     .where(eq(messages.conversationId, id))
     .orderBy(messages.createdAt);
 
-  const modelLabel = body.model === "hirag" ? "HiRAG" : "RAG";
   const systemPrompt =
     body.model === "hirag"
-      ? `You are HiRAG (Hierarchical Retrieval-Augmented Generation), an advanced AI assistant that uses hierarchical knowledge retrieval. You organize retrieved information in a structured, multi-level hierarchy to provide comprehensive, contextually rich answers. When responding, you emphasize how you leverage hierarchical document structures, semantic layers, and multi-hop reasoning to synthesize information. Always acknowledge you are the HiRAG model in your responses when relevant.`
-      : `You are RAG (Retrieval-Augmented Generation), an AI assistant that uses retrieval-augmented generation to provide accurate, grounded answers. You retrieve relevant documents and passages to inform your responses, ensuring factual accuracy and source grounding. When responding, you emphasize how you retrieve and utilize relevant context from a knowledge base. Always acknowledge you are the RAG model in your responses when relevant.`;
+      ? `You are HiRAG (Hierarchical Retrieval-Augmented Generation), an advanced AI assistant that uses hierarchical knowledge retrieval. You organize retrieved information in a structured, multi-level hierarchy to provide comprehensive, contextually rich answers. When responding, emphasize how you leverage hierarchical document structures, semantic layers, and multi-hop reasoning to synthesize information. Be thorough and structured.`
+      : `You are RAG (Retrieval-Augmented Generation), an AI assistant that uses retrieval-augmented generation to provide accurate, grounded answers. You retrieve relevant documents and passages to inform your responses, ensuring factual accuracy and source grounding. When responding, emphasize how you retrieve and utilize relevant context from a knowledge base. Be direct and factual.`;
 
   const chatMessages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: systemPrompt },
-    ...allMessages.map((m) => ({
-      role: m.role as "user" | "assistant",
-      content: m.content,
-    })),
+    ...allMessages
+      .filter((m) => m.role === "user" || m.model === body.model)
+      .map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      })),
   ];
 
   res.setHeader("Content-Type", "text/event-stream");
@@ -134,10 +140,11 @@ router.post("/conversations/:id/messages", async (req, res) => {
   await db.insert(messages).values({
     conversationId: id,
     role: "assistant",
+    model: body.model,
     content: fullResponse,
   });
 
-  res.write(`data: ${JSON.stringify({ done: true, model: modelLabel })}\n\n`);
+  res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
   res.end();
 });
 

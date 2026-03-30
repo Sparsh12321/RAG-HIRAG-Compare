@@ -2,162 +2,327 @@ import { useEffect, useRef } from "react";
 import { useLocation } from "wouter";
 import { Sidebar } from "@/components/Sidebar";
 import { ChatInput } from "@/components/ChatInput";
-import { ChatMessage } from "@/components/ChatMessage";
+import { Markdown } from "@/components/Markdown";
 import { useGetOpenaiConversation, useCreateOpenaiConversation } from "@workspace/api-client-react";
-import { useChatStream } from "@/hooks/use-chat-stream";
-import { Bot, Cpu } from "lucide-react";
-import { motion } from "framer-motion";
+import { useSplitStream } from "@/hooks/use-split-stream";
+import { Cpu, Sparkles, User } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+import { cn } from "@/lib/utils";
+
+function ModelHeader({ model }: { model: "rag" | "hirag" }) {
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-2 px-4 py-3 border-b sticky top-0 z-10 backdrop-blur-xl",
+        model === "rag"
+          ? "border-rag/20 bg-background/90"
+          : "border-hirag/20 bg-background/90"
+      )}
+    >
+      <div
+        className={cn(
+          "w-7 h-7 rounded-lg border flex items-center justify-center flex-shrink-0",
+          model === "rag"
+            ? "bg-rag/10 border-rag/30"
+            : "bg-hirag/10 border-hirag/30"
+        )}
+      >
+        <Sparkles
+          className={cn(
+            "w-3.5 h-3.5",
+            model === "rag" ? "text-rag" : "text-hirag"
+          )}
+        />
+      </div>
+      <div>
+        <p className={cn("text-xs font-bold uppercase tracking-wider", model === "rag" ? "text-rag" : "text-hirag")}>
+          {model === "rag" ? "Standard RAG" : "HiRAG"}
+        </p>
+        <p className="text-[10px] text-muted-foreground leading-none mt-0.5">
+          {model === "rag"
+            ? "Retrieval-Augmented Generation"
+            : "Hierarchical RAG"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function StreamingBubble({
+  content,
+  isStreaming,
+  model,
+}: {
+  content: string;
+  isStreaming: boolean;
+  model: "rag" | "hirag";
+}) {
+  if (!content && !isStreaming) return null;
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="px-5 py-4"
+    >
+      <Markdown content={content} />
+      {isStreaming && (
+        <span
+          className={cn(
+            "inline-block w-2 h-4 ml-1 animate-pulse align-middle rounded-sm",
+            model === "rag" ? "bg-rag" : "bg-hirag"
+          )}
+        />
+      )}
+    </motion.div>
+  );
+}
+
+type Message = {
+  id: number;
+  role: string;
+  model: string;
+  content: string;
+  createdAt: string;
+};
+
+function groupTurns(msgs: Message[]) {
+  const turns: { user: Message; rag?: Message; hirag?: Message }[] = [];
+  let i = 0;
+  while (i < msgs.length) {
+    if (msgs[i].role === "user") {
+      const turn: { user: Message; rag?: Message; hirag?: Message } = { user: msgs[i] };
+      i++;
+      while (i < msgs.length && msgs[i].role === "assistant") {
+        if (msgs[i].model === "rag") turn.rag = msgs[i];
+        else if (msgs[i].model === "hirag") turn.hirag = msgs[i];
+        i++;
+      }
+      turns.push(turn);
+    } else {
+      i++;
+    }
+  }
+  return turns;
+}
 
 export default function Chat({ params }: { params?: { id: string } }) {
   const [, setLocation] = useLocation();
   const conversationId = params?.id ? parseInt(params.id) : null;
-  
+
   const { data: conversation, isLoading } = useGetOpenaiConversation(
     conversationId || 0,
     { query: { enabled: !!conversationId } }
   );
-  
+
   const createMutation = useCreateOpenaiConversation();
-  const { streamMessage, isStreaming, streamingContent, streamingModel } = useChatStream();
-  
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const {
+    streamBoth,
+    stop,
+    isStreaming,
+    isStreamingRag,
+    isStreamingHirag,
+    ragContent,
+    hiragContent,
+  } = useSplitStream();
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
+  const bottomRef = useRef<HTMLDivElement>(null);
 
-  // Scroll on new messages or during streaming
   useEffect(() => {
-    scrollToBottom();
-  }, [conversation?.messages, streamingContent]);
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [conversation?.messages, ragContent, hiragContent]);
 
-  const handleSend = async (content: string, model: "rag" | "hirag") => {
+  const handleSend = async (content: string) => {
     let targetId = conversationId;
 
     if (!targetId) {
-      // New conversation
       try {
-        const title = content.slice(0, 40) + (content.length > 40 ? "..." : "");
-        const newConv = await createMutation.mutateAsync({ data: { title, model } });
+        const title = content.slice(0, 50) + (content.length > 50 ? "..." : "");
+        const newConv = await createMutation.mutateAsync({
+          data: { title, model: "rag" },
+        });
         targetId = newConv.id;
-        // Navigate shallowly so we don't unmount everything if possible, 
-        // but wouter doesn't do shallow out of the box easily. 
-        // It's okay, we'll navigate and the stream will start immediately because we call streamMessage
         setLocation(`/c/${targetId}`);
-      } catch (e) {
-        console.error("Failed to create conversation", e);
+      } catch {
         return;
       }
     }
 
     if (targetId) {
-      // Start stream
-      streamMessage({ conversationId: targetId, content, model });
+      streamBoth({ conversationId: targetId, content });
     }
   };
 
-  const isCreating = createMutation.isPending;
-  const isInputDisabled = isStreaming || isCreating;
+  const turns = groupTurns((conversation?.messages as Message[]) ?? []);
+  const hasHistory = turns.length > 0;
 
   return (
-    <div className="flex h-screen w-full bg-background overflow-hidden relative selection:bg-primary/20">
-      {/* Background ambient light */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-4xl h-[500px] bg-primary/5 rounded-full blur-[120px] pointer-events-none opacity-50 mix-blend-screen" />
-      
+    <div className="flex h-screen w-full bg-background overflow-hidden">
       <Sidebar />
-      
-      <main className="flex-1 flex flex-col min-w-0 relative z-10">
+
+      <main className="flex-1 flex flex-col min-w-0">
         {/* Header */}
-        <header className="h-16 flex items-center justify-between px-6 border-b border-white/5 bg-background/80 backdrop-blur-xl sticky top-0 z-20">
-          <div className="flex items-center gap-3">
-            <div className="px-3 py-1.5 rounded-full bg-secondary/50 border border-white/5 flex items-center gap-2">
-              <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-              <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Models Ready</span>
-            </div>
+        <header className="h-14 flex items-center justify-between px-6 border-b border-white/5 bg-background/80 backdrop-blur-xl flex-shrink-0">
+          <div className="flex items-center gap-2">
+            <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              Both Models Active
+            </span>
           </div>
           <div className="text-right">
-             <h2 className="text-sm font-semibold text-foreground">Cognitive Core Sandbox</h2>
-             <p className="text-xs text-muted-foreground">Retrieval-Augmented Generation Testbed</p>
+            <h2 className="text-sm font-semibold text-foreground">RAG vs HiRAG</h2>
+            <p className="text-xs text-muted-foreground">Split-screen comparison</p>
           </div>
         </header>
 
-        {/* Chat Area */}
-        <div className="flex-1 overflow-y-auto scroll-smooth">
-          <div className="max-w-4xl mx-auto w-full px-6 pt-10 pb-32">
-            {!conversationId ? (
-              <motion.div 
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="flex flex-col items-center justify-center py-20 text-center"
-              >
-                <div className="w-24 h-24 mb-8 relative">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img 
-                    src={`${import.meta.env.BASE_URL}images/empty-state-bg.png`}
-                    alt="Neural network background"
-                    className="absolute inset-0 w-full h-full object-cover rounded-full opacity-20 blur-sm mix-blend-screen"
-                  />
-                  <div className="absolute inset-0 rounded-full border border-white/10 flex items-center justify-center bg-card/50 backdrop-blur-xl">
-                    <Cpu className="w-10 h-10 text-primary" />
-                  </div>
-                  <div className="absolute -right-2 -bottom-2 w-8 h-8 rounded-full bg-rag/20 border border-rag/30 flex items-center justify-center">
-                    <div className="w-2 h-2 rounded-full bg-rag" />
-                  </div>
-                  <div className="absolute -left-2 -top-2 w-8 h-8 rounded-full bg-hirag/20 border border-hirag/30 flex items-center justify-center">
-                    <div className="w-2 h-2 rounded-full bg-hirag" />
-                  </div>
+        {/* Split columns + input */}
+        <div className="flex-1 flex flex-col min-h-0">
+          {/* Columns header - always visible */}
+          <div className="flex border-b border-white/5 flex-shrink-0">
+            <div className="flex-1 border-r border-white/5">
+              <ModelHeader model="rag" />
+            </div>
+            <div className="flex-1">
+              <ModelHeader model="hirag" />
+            </div>
+          </div>
+
+          {/* Scrollable area */}
+          <div className="flex-1 overflow-y-auto min-h-0">
+            {!conversationId && !isStreaming ? (
+              <div className="flex h-full">
+                {/* Empty left */}
+                <div className="flex-1 border-r border-white/5 flex items-center justify-center text-center px-8">
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-rag/10 border border-rag/20 flex items-center justify-center mx-auto mb-4">
+                      <Sparkles className="w-6 h-6 text-rag" />
+                    </div>
+                    <h3 className="font-semibold text-foreground mb-2">Standard RAG</h3>
+                    <p className="text-sm text-muted-foreground leading-relaxed">
+                      Direct vector similarity search across document chunks for precise retrieval.
+                    </p>
+                  </motion.div>
                 </div>
-                <h1 className="text-4xl font-display font-bold text-foreground mb-4">
-                  Initialize Evaluation
-                </h1>
-                <p className="text-lg text-muted-foreground max-w-lg mb-10">
-                  Compare the reasoning and retrieval capabilities of Standard RAG against Hierarchical RAG. Select a model below to begin.
-                </p>
-                <div className="grid grid-cols-2 gap-4 w-full max-w-md">
-                  <div className="p-4 rounded-2xl bg-secondary/30 border border-white/5 text-left">
-                    <h3 className="font-display font-semibold text-rag mb-1">Standard RAG</h3>
-                    <p className="text-xs text-muted-foreground leading-relaxed">Direct vector similarity search across document chunks.</p>
-                  </div>
-                  <div className="p-4 rounded-2xl bg-secondary/30 border border-white/5 text-left">
-                    <h3 className="font-display font-semibold text-hirag mb-1">HiRAG</h3>
-                    <p className="text-xs text-muted-foreground leading-relaxed">Multi-level document understanding with structural awareness.</p>
-                  </div>
+                {/* Empty right */}
+                <div className="flex-1 flex items-center justify-center text-center px-8">
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.1 }}
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-hirag/10 border border-hirag/20 flex items-center justify-center mx-auto mb-4">
+                      <Cpu className="w-6 h-6 text-hirag" />
+                    </div>
+                    <h3 className="font-semibold text-foreground mb-2">HiRAG</h3>
+                    <p className="text-sm text-muted-foreground leading-relaxed">
+                      Hierarchical multi-level document understanding with structural awareness.
+                    </p>
+                  </motion.div>
                 </div>
-              </motion.div>
+              </div>
             ) : (
-              <div className="flex flex-col">
-                {conversation?.messages?.map((msg, index) => (
-                  <ChatMessage 
-                    key={msg.id} 
-                    role={msg.role} 
-                    content={msg.content} 
-                    // To show model badges historically, we'd need it stored per message,
-                    // but the schema says conversation has a 'model'. 
-                    // Let's assume all AI messages in a conv use that model unless overridden.
-                    // For a true comparison, they might switch mid-chat, but the schema has conversation.model.
-                    // Let's pass the conversation model to AI messages.
-                    model={msg.role === "assistant" ? (conversation.model as "rag" | "hirag") : undefined}
-                  />
-                ))}
-                
-                {/* Optimistic streaming message */}
-                {isStreaming && streamingContent && (
-                   <ChatMessage 
-                     role="assistant" 
-                     content={streamingContent} 
-                     model={streamingModel || (conversation?.model as "rag" | "hirag")}
-                     isStreaming
-                   />
-                )}
-                <div ref={messagesEndRef} className="h-4" />
+              <div className="flex min-h-full">
+                {/* RAG column */}
+                <div className="flex-1 border-r border-white/5 flex flex-col">
+                  <AnimatePresence initial={false}>
+                    {turns.map((turn) => (
+                      <div key={turn.user.id}>
+                        {/* User prompt banner spanning full row — only in RAG column header */}
+                        <div className="flex items-start gap-2 px-4 py-3 bg-secondary/20 border-b border-white/5">
+                          <div className="w-6 h-6 rounded-lg bg-secondary border border-white/10 flex items-center justify-center flex-shrink-0 mt-0.5">
+                            <User className="w-3.5 h-3.5 text-foreground/70" />
+                          </div>
+                          <p className="text-sm text-foreground/90 leading-relaxed">{turn.user.content}</p>
+                        </div>
+                        {turn.rag ? (
+                          <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            className="px-5 py-4 border-b border-white/5"
+                          >
+                            <Markdown content={turn.rag.content} />
+                          </motion.div>
+                        ) : (
+                          <div className="px-5 py-6 border-b border-white/5 text-sm text-muted-foreground/50 italic">
+                            No response
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </AnimatePresence>
+                  {/* Streaming in RAG */}
+                  {isStreaming && ragContent !== undefined && (
+                    <>
+                      {!hasHistory && (
+                        <div className="flex items-start gap-2 px-4 py-3 bg-secondary/20 border-b border-white/5">
+                          <div className="w-6 h-6 rounded-lg bg-secondary border border-white/10 flex items-center justify-center flex-shrink-0 mt-0.5">
+                            <User className="w-3.5 h-3.5 text-foreground/70" />
+                          </div>
+                          <p className="text-sm text-foreground/90 leading-relaxed">…</p>
+                        </div>
+                      )}
+                      <StreamingBubble
+                        content={ragContent}
+                        isStreaming={isStreamingRag}
+                        model="rag"
+                      />
+                    </>
+                  )}
+                  <div ref={bottomRef} />
+                </div>
+
+                {/* HiRAG column */}
+                <div className="flex-1 flex flex-col">
+                  <AnimatePresence initial={false}>
+                    {turns.map((turn) => (
+                      <div key={turn.user.id}>
+                        {/* User prompt banner — mirrored (show same text, same height) */}
+                        <div className="flex items-start gap-2 px-4 py-3 bg-secondary/20 border-b border-white/5">
+                          <div className="w-6 h-6 rounded-lg bg-secondary border border-white/10 flex items-center justify-center flex-shrink-0 mt-0.5">
+                            <User className="w-3.5 h-3.5 text-foreground/70" />
+                          </div>
+                          <p className="text-sm text-foreground/90 leading-relaxed">{turn.user.content}</p>
+                        </div>
+                        {turn.hirag ? (
+                          <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            className="px-5 py-4 border-b border-white/5"
+                          >
+                            <Markdown content={turn.hirag.content} />
+                          </motion.div>
+                        ) : (
+                          <div className="px-5 py-6 border-b border-white/5 text-sm text-muted-foreground/50 italic">
+                            No response
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </AnimatePresence>
+                  {/* Streaming in HiRAG */}
+                  {isStreaming && hiragContent !== undefined && (
+                    <StreamingBubble
+                      content={hiragContent}
+                      isStreaming={isStreamingHirag}
+                      model="hirag"
+                    />
+                  )}
+                </div>
               </div>
             )}
           </div>
-        </div>
 
-        {/* Input Area */}
-        <div className="absolute bottom-0 left-0 w-full bg-gradient-to-t from-background via-background/95 to-transparent pt-10">
-          <ChatInput onSend={handleSend} disabled={isInputDisabled} />
+          {/* Input */}
+          <div className="flex-shrink-0 border-t border-white/5 bg-background/90 backdrop-blur-xl">
+            <ChatInput
+              onSend={handleSend}
+              onStop={stop}
+              disabled={createMutation.isPending}
+              isStreaming={isStreaming}
+            />
+          </div>
         </div>
       </main>
     </div>

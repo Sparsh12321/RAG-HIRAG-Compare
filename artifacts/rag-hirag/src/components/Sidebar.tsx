@@ -105,9 +105,9 @@ export function Sidebar() {
                           <p className="text-sm font-medium truncate text-foreground/90 group-hover:text-foreground">
                             {conv.title || "Untitled"}
                           </p>
-                          <Badge variant={conv.model === "rag" ? "rag" : "hirag"} className="text-[9px] px-1.5 py-0">
-                            {conv.model === "rag" ? "RAG" : "HiRAG"}
-                          </Badge>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-primary/10 text-primary font-medium flex-shrink-0">
+                            Both
+                          </span>
                         </div>
                         <p className="text-xs text-muted-foreground mt-1 truncate">
                           {formatDate(conv.createdAt)}

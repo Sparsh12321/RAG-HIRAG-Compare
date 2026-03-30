@@ -175,6 +175,8 @@ components:
           type: integer
         role:
           type: string
+        model:
+          type: string
         content:
           type: string
         createdAt:
@@ -184,6 +186,7 @@ components:
         - id
         - conversationId
         - role
+        - model
         - content
         - createdAt
     CreateOpenaiConversationBody:
